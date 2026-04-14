@@ -1,0 +1,17 @@
+[project]
+name = "copilot-dw"
+version = "0.1.0"
+description = "Copilot SDK agent for playing Discovery World scenarios"
+requires-python = ">=3.11"
+dependencies = [
+    "github-copilot-sdk>=0.2.0",
+    "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+]
+
+[project.scripts]
+copilot-dw = "main:cli_main"
