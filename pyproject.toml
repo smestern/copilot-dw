@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
     "github-copilot-sdk>=0.2.0",
     "pydantic>=2.0",
+    "numpy>=1.24",
 ]
 
 [project.optional-dependencies]

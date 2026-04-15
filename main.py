@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json as _json
 import sys
 
-from copilot import CopilotClient
+from copilot import CopilotClient, SubprocessConfig
 from copilot.session import PermissionHandler
 
 from agent import SYSTEM_PROMPT, INITIAL_PROMPT_TEMPLATE, CONTINUE_PROMPT, ALLOWED_BULTIN_TOOLS
 from dw_state import DWState
+from event_printer import print_event
 from tools import ALL_TOOLS, set_state
 
 
@@ -78,13 +80,8 @@ async def run_autonomous(
     idle_event = asyncio.Event()
 
     def on_event(event):
-        t = event.type.value
-        if t == "assistant.message_delta":
-            delta = event.data.delta_content or ""
-            print(delta, end="", flush=True)
-        elif t == "assistant.message":
-            print()  # newline after streaming
-        elif t == "session.idle":
+        print_event(event)
+        if event.type.value == "session.idle":
             idle_event.set()
 
     session.on(on_event)
@@ -117,8 +114,7 @@ async def run_autonomous(
     # Final scorecard (full oracle version — printed locally, never sent to agent)
     if state.scenario_loaded:
         print("\n[copilot-dw] Final scorecard:")
-        import json
-        print(json.dumps(state.get_scorecard_full(), indent=2))
+        print(_json.dumps(state.get_scorecard_full(), indent=2))
 
 
 async def run_interactive(session) -> None:
@@ -127,13 +123,8 @@ async def run_interactive(session) -> None:
     idle_event = asyncio.Event()
 
     def on_event(event):
-        t = event.type.value
-        if t == "assistant.message_delta":
-            delta = event.data.delta_content or ""
-            print(delta, end="", flush=True)
-        elif t == "assistant.message":
-            print()
-        elif t == "session.idle":
+        print_event(event)
+        if event.type.value == "session.idle":
             idle_event.set()
 
     session.on(on_event)
@@ -169,7 +160,9 @@ async def main() -> None:
     # and use tools like "view" to see the game state directly and cheat instead of learning to use the in-game observation tools effectively. 
     # we let the agent check its task progress without letting it see the full game state directly.
 
-    async with CopilotClient(log_level=args.log_level) as client:
+    #copilot api is floating, sometimes this will error out as they change keywords etc. If that happens, check the latest copilot api docs and update the arguments to create_session accordingly.
+    # The main thing is to make sure we are passing the full tool list and allowing the built-in "task" tool so the agent can check its progress.
+    async with CopilotClient(config=SubprocessConfig(log_level=args.log_level)) as client: 
         async with await client.create_session(
             model=args.model,
             on_permission_request=PermissionHandler.approve_all,
@@ -182,7 +175,7 @@ async def main() -> None:
                 "background_compaction_threshold": 0.80,
                 "buffer_exhaustion_threshold": 0.95,
             },
-            # excluded_tools=[
+            # excluded_tools=[ #tried this first but the model just ignored it and used the excluded tools anyway, so switched to only allowing specific built-in tools instead of blocklisting.
             #     "bash", "write_bash", "read_bash", "stop_bash", "list_bash", "powershell"
             #     "view",  "report_intent", "skill", 
             #     "read_agent", "list_agents"], #disable code execution tools etc. Otherwise the agent tried to read the DW source code and cheat lol. Could also disable /

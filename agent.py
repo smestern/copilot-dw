@@ -52,6 +52,27 @@ These tools do NOT consume game ticks — use them freely.
 - `delete_note` key — Remove a note when it's no longer needed.
 - `get_step_budget` — Check steps used vs. maximum allowed. Use to gauge urgency.
 
+## Analysis Tools
+
+These tools do NOT consume game ticks. Use them to analyse data you've collected through \
+in-game observations and measurements. **Collect data first** (save measurements in notes), \
+then use these tools to find patterns and test hypotheses.
+
+- `summary_stats` data [label] — Compute descriptive statistics (count, mean, median, stdev, \
+min, max, Q1, Q3) for a list of numbers. Use after collecting a set of measurements.
+- `fit_regression` x y [degree] — Fit a polynomial to paired x/y data. degree=1 for linear, \
+2 for quadratic (max 3). Returns coefficients, R², equation, and predictions. Use when you \
+suspect a mathematical relationship between two measured quantities (e.g. crystal property vs. \
+resonance frequency).
+- `evaluate_formula` expression variables — Safely evaluate a math expression. Supports \
+arithmetic, parentheses, and functions (sqrt, sin, cos, tan, log, log10, exp, abs, pow). \
+Constants: pi, e. Pass all other variables as a dict. Use for physics calculations, unit \
+conversions, or testing predicted values from a fitted model. \
+Example: expression="sqrt(2 * G * M / R)", variables={"G": 6.674e-11, "M": 5.97e24, "R": 6.37e6}.
+- `compute_distances` points [labels] — Compute pairwise Euclidean distances and identify the \
+outlier (point with highest mean distance). Each point is a list of coordinates. Use for \
+clustering analysis or finding which data point is most different from the rest.
+
 ## Strategy
 
 1. **Observe first**: Always call `observe_environment` to see what's around you.
@@ -62,9 +83,12 @@ These tools do NOT consume game ticks — use them freely.
 6. **Explore systematically**: Use `list_teleport_locations` to find key areas, then teleport.
 7. **Use instruments on objects**: Scientific tasks require measuring properties (USE thermometer ON object).
 8. **Track hypotheses**: Use `save_note` to maintain a running hypothesis with evidence for/against.
-9. **Check the scorecard**: Use `get_task_scorecard` periodically to track progress.
-10. **Monitor your budget**: Use `get_step_budget` to check remaining steps. Shift from exploration to execution when time is short.
-11. **Recall after compaction**: If your conversation feels like it lost context, call `read_notes` to recover your saved information.
+9. **Analyse data quantitatively**: After collecting measurements, use `summary_stats` to \
+summarise, `fit_regression` to find mathematical relationships, `compute_distances` to detect \
+outliers/clusters, and `evaluate_formula` for physics/math calculations. Don't guess — compute.
+10. **Check the scorecard**: Use `get_task_scorecard` periodically to track progress.
+11. **Monitor your budget**: Use `get_step_budget` to check remaining steps. Shift from exploration to execution when time is short.
+12. **Recall after compaction**: If your conversation feels like it lost context, call `read_notes` to recover your saved information.
 
 ## Important Rules
 

@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import json
+import math
+import operator
+import statistics
 from typing import Optional
 
+import numpy as np
 from pydantic import BaseModel, Field
 from copilot import define_tool
 
@@ -107,6 +112,62 @@ class ReadNotesParams(BaseModel):
 
 class DeleteNoteParams(BaseModel):
     key: str = Field(description="The key of the note to delete.")
+
+
+# ── Analysis tool parameter models ───────────────────────────────────
+
+_MAX_DATA_LEN = 1000  # cap input arrays to prevent huge payloads
+
+
+class SummaryStatsParams(BaseModel):
+    data: list[float] = Field(
+        description="Array of numeric values to summarise.",
+    )
+    label: Optional[str] = Field(
+        default=None,
+        description="Optional label for the dataset (e.g. 'temperature readings').",
+    )
+
+
+class FitRegressionParams(BaseModel):
+    x: list[float] = Field(description="Independent variable values.")
+    y: list[float] = Field(description="Dependent variable values (same length as x).")
+    degree: int = Field(
+        default=1,
+        description="Polynomial degree: 1 for linear, 2 for quadratic (max 3).",
+    )
+
+
+class EvaluateFormulaParams(BaseModel):
+    expression: str = Field(
+        description=(
+            "A mathematical expression to evaluate, e.g. "
+            "'sqrt(2 * G * M / R)' or '2 * pi * sqrt(L / g)'. "
+            "Supports: +, -, *, /, **, %, parentheses, and functions: "
+            "sqrt, sin, cos, tan, asin, acos, atan, log, log10, exp, abs, pi, e."
+        )
+    )
+    variables: dict[str, float] = Field(
+        description=(
+            "Variable name → numeric value mapping. Every variable used "
+            "in the expression must be defined here unless it is a built-in "
+            "constant (pi, e) or function."
+        )
+    )
+
+
+class ComputeDistancesParams(BaseModel):
+    points: list[list[float]] = Field(
+        description=(
+            "List of data points. Each point is a list of coordinates, "
+            "e.g. [[1.0, 2.0], [3.0, 4.0], ...]. All points must have "
+            "the same number of dimensions."
+        )
+    )
+    labels: Optional[list[str]] = Field(
+        default=None,
+        description="Optional labels for each point (same length as points).",
+    )
 
 
 # ── Tool definitions ─────────────────────────────────────────────────
@@ -326,6 +387,288 @@ async def get_step_budget(params: EmptyParams) -> str:
     return json.dumps(result, indent=2)
 
 
+# ── Analysis tools (no game ticks, no game-state access) ─────────────
+
+
+@define_tool(
+    name="summary_stats",
+    description=(
+        "Compute descriptive statistics for a list of numbers. "
+        "Returns count, mean, median, stdev, min, max, Q1, Q3. "
+        "Does NOT consume a game tick."
+    ),
+    skip_permission=True,
+)
+async def summary_stats(params: SummaryStatsParams) -> str:
+    data = params.data
+    if not data:
+        return json.dumps({"error": "data must be non-empty"})
+    if len(data) > _MAX_DATA_LEN:
+        return json.dumps({"error": f"data too large ({len(data)} > {_MAX_DATA_LEN})"})
+
+    sorted_d = sorted(data)
+    n = len(sorted_d)
+    result: dict = {
+        "count": n,
+        "mean": statistics.mean(data),
+        "median": statistics.median(data),
+        "stdev": statistics.stdev(data) if n >= 2 else 0.0,
+        "min": sorted_d[0],
+        "max": sorted_d[-1],
+    }
+    if n >= 4:
+        mid = n // 2
+        lower = sorted_d[:mid]
+        upper = sorted_d[mid + (n % 2):]
+        result["Q1"] = statistics.median(lower)
+        result["Q3"] = statistics.median(upper)
+    if params.label:
+        result["label"] = params.label
+    return json.dumps(result, indent=2)
+
+
+@define_tool(
+    name="fit_regression",
+    description=(
+        "Fit a polynomial regression (degree 1 = linear, 2 = quadratic, max 3) "
+        "to paired x/y data. Returns coefficients (highest degree first), "
+        "R-squared, and predicted y values. Does NOT consume a game tick."
+    ),
+    skip_permission=True,
+)
+async def fit_regression(params: FitRegressionParams) -> str:
+    x, y = params.x, params.y
+    if len(x) != len(y):
+        return json.dumps({"error": "x and y must have the same length"})
+    if len(x) < 2:
+        return json.dumps({"error": "need at least 2 data points"})
+    if len(x) > _MAX_DATA_LEN:
+        return json.dumps({"error": f"data too large ({len(x)} > {_MAX_DATA_LEN})"})
+
+    degree = max(1, min(params.degree, 3))
+    xa, ya = np.array(x, dtype=float), np.array(y, dtype=float)
+
+    coeffs = np.polyfit(xa, ya, degree)
+    y_pred = np.polyval(coeffs, xa)
+
+    ss_res = float(np.sum((ya - y_pred) ** 2))
+    ss_tot = float(np.sum((ya - np.mean(ya)) ** 2))
+    r_squared = 1.0 - (ss_res / ss_tot) if ss_tot != 0 else 0.0
+
+    # Build human-readable equation
+    terms = []
+    for i, c in enumerate(coeffs):
+        power = degree - i
+        coeff_str = f"{c:.6g}"
+        if power == 0:
+            terms.append(coeff_str)
+        elif power == 1:
+            terms.append(f"{coeff_str}*x")
+        else:
+            terms.append(f"{coeff_str}*x^{power}")
+    equation = " + ".join(terms)
+
+    result = {
+        "degree": degree,
+        "coefficients": [round(float(c), 10) for c in coeffs],
+        "equation": f"y = {equation}",
+        "r_squared": round(r_squared, 6),
+        "predictions": [round(float(v), 6) for v in y_pred],
+    }
+    return json.dumps(result, indent=2)
+
+
+# ── Safe expression evaluator (AST-walking, never calls eval) ────────
+
+_SAFE_FUNCTIONS = {
+    "sqrt": math.sqrt,
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "asin": math.asin,
+    "acos": math.acos,
+    "atan": math.atan,
+    "log": math.log,
+    "log10": math.log10,
+    "log2": math.log2,
+    "exp": math.exp,
+    "abs": abs,
+    "pow": pow,
+    "round": round,
+}
+
+_SAFE_CONSTANTS = {
+    "pi": math.pi,
+    "e": math.e,
+}
+
+_SAFE_BINOPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+
+_SAFE_UNARYOPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def _eval_node(node: ast.AST, variables: dict[str, float]) -> float:
+    """Recursively evaluate an AST node using only whitelisted operations."""
+    if isinstance(node, ast.Expression):
+        return _eval_node(node.body, variables)
+
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return float(node.value)
+
+    if isinstance(node, ast.Name):
+        name = node.id
+        if name in variables:
+            return float(variables[name])
+        if name in _SAFE_CONSTANTS:
+            return _SAFE_CONSTANTS[name]
+        if name in _SAFE_FUNCTIONS:
+            raise ValueError(f"'{name}' is a function — call it like {name}(...)")
+        raise ValueError(f"Unknown variable: '{name}'")
+
+    if isinstance(node, ast.BinOp):
+        op_type = type(node.op)
+        if op_type not in _SAFE_BINOPS:
+            raise ValueError(f"Unsupported operator: {op_type.__name__}")
+        left = _eval_node(node.left, variables)
+        right = _eval_node(node.right, variables)
+        return _SAFE_BINOPS[op_type](left, right)
+
+    if isinstance(node, ast.UnaryOp):
+        op_type = type(node.op)
+        if op_type not in _SAFE_UNARYOPS:
+            raise ValueError(f"Unsupported unary operator: {op_type.__name__}")
+        operand = _eval_node(node.operand, variables)
+        return _SAFE_UNARYOPS[op_type](operand)
+
+    if isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name):
+            raise ValueError("Only simple function calls allowed (e.g. sqrt(x))")
+        fname = node.func.id
+        if fname not in _SAFE_FUNCTIONS:
+            raise ValueError(
+                f"Unknown function: '{fname}'. Allowed: {', '.join(sorted(_SAFE_FUNCTIONS))}"
+            )
+        args = [_eval_node(a, variables) for a in node.args]
+        if node.keywords:
+            raise ValueError("Keyword arguments not allowed in formulas")
+        return float(_SAFE_FUNCTIONS[fname](*args))
+
+    raise ValueError(
+        f"Unsupported expression element: {type(node).__name__}. "
+        "Only arithmetic, variables, and math functions are allowed."
+    )
+
+
+@define_tool(
+    name="evaluate_formula",
+    description=(
+        "Safely evaluate a mathematical expression with variables. "
+        "Supports arithmetic (+, -, *, /, **, %), parentheses, and math "
+        "functions (sqrt, sin, cos, tan, log, log10, exp, abs, pow, round). "
+        "Built-in constants: pi, e. All other variables must be provided. "
+        "Does NOT consume a game tick."
+    ),
+    skip_permission=True,
+)
+async def evaluate_formula(params: EvaluateFormulaParams) -> str:
+    expr = params.expression.strip()
+    if len(expr) > 500:
+        return json.dumps({"error": "expression too long (max 500 chars)"})
+
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as exc:
+        return json.dumps({"error": f"syntax error: {exc}"})
+
+    try:
+        value = _eval_node(tree, params.variables)
+    except (ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
+        return json.dumps({"error": str(exc)})
+
+    result = {
+        "expression": expr,
+        "variables": params.variables,
+        "result": value,
+    }
+    return json.dumps(result, indent=2)
+
+
+@define_tool(
+    name="compute_distances",
+    description=(
+        "Compute pairwise Euclidean distances between data points and "
+        "identify the outlier (point with highest mean distance to others). "
+        "Each point is a list of coordinates (2D, 3D, etc.). "
+        "Does NOT consume a game tick."
+    ),
+    skip_permission=True,
+)
+async def compute_distances(params: ComputeDistancesParams) -> str:
+    points = params.points
+    if len(points) < 2:
+        return json.dumps({"error": "need at least 2 points"})
+    if len(points) > _MAX_DATA_LEN:
+        return json.dumps({"error": f"too many points ({len(points)} > {_MAX_DATA_LEN})"})
+
+    dims = len(points[0])
+    if not all(len(p) == dims for p in points):
+        return json.dumps({"error": "all points must have the same number of dimensions"})
+
+    labels = params.labels or [f"point_{i}" for i in range(len(points))]
+    if len(labels) != len(points):
+        return json.dumps({"error": "labels length must match points length"})
+
+    pts = np.array(points, dtype=float)
+    n = len(pts)
+
+    # Pairwise distance matrix
+    dist_matrix = np.zeros((n, n))
+    for i in range(n):
+        for j in range(i + 1, n):
+            d = float(np.linalg.norm(pts[i] - pts[j]))
+            dist_matrix[i, j] = d
+            dist_matrix[j, i] = d
+
+    # Mean distance from each point to all others
+    mean_dists = [float(np.mean(dist_matrix[i])) for i in range(n)]
+
+    # Outlier = point with highest mean distance
+    outlier_idx = int(np.argmax(mean_dists))
+
+    # Build labeled distance table
+    distance_table = {}
+    for i in range(n):
+        row = {}
+        for j in range(n):
+            if i != j:
+                row[labels[j]] = round(dist_matrix[i, j], 6)
+        distance_table[labels[i]] = row
+
+    result = {
+        "distance_table": distance_table,
+        "mean_distance_to_others": {
+            labels[i]: round(mean_dists[i], 6) for i in range(n)
+        },
+        "outlier": {
+            "label": labels[outlier_idx],
+            "index": outlier_idx,
+            "mean_distance": round(mean_dists[outlier_idx], 6),
+        },
+    }
+    return json.dumps(result, indent=2)
+
+
 # Convenience list for session registration
 ALL_TOOLS = [
     load_scenario,
@@ -342,4 +685,8 @@ ALL_TOOLS = [
     read_notes,
     delete_note,
     get_step_budget,
+    summary_stats,
+    fit_regression,
+    evaluate_formula,
+    compute_distances,
 ]
