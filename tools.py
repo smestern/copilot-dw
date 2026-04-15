@@ -76,6 +76,39 @@ class EmptyParams(BaseModel):
     pass
 
 
+class ThinkParams(BaseModel):
+    thought: str = Field(
+        description=(
+            "Your reasoning, analysis, or plan. Use this to think through "
+            "complex decisions, interpret observations, form hypotheses, or "
+            "plan multi-step actions before committing."
+        )
+    )
+
+
+class SaveNoteParams(BaseModel):
+    key: str = Field(
+        description=(
+            "A short label for this note, e.g. 'measurements', 'hypothesis', "
+            "'npc-instructions', 'task-checklist'. Re-using a key overwrites the previous note."
+        )
+    )
+    content: str = Field(
+        description="The note content. Keep it concise — max 2000 characters.",
+    )
+
+
+class ReadNotesParams(BaseModel):
+    key: Optional[str] = Field(
+        default=None,
+        description="Read a specific note by key. Omit to list all notes.",
+    )
+
+
+class DeleteNoteParams(BaseModel):
+    key: str = Field(description="The key of the note to delete.")
+
+
 # ── Tool definitions ─────────────────────────────────────────────────
 
 
@@ -219,6 +252,80 @@ async def check_task_completion(params: EmptyParams) -> str:
     return json.dumps({"all_tasks_complete": complete, "step": state.step_count})
 
 
+# ── Cognitive tools ──────────────────────────────────────────────────
+
+
+@define_tool(
+    name="think",
+    description=(
+        "A free reasoning step that does NOT consume a game tick. "
+        "Use this to think through complex decisions, interpret measurements, "
+        "form or revise hypotheses, plan multi-step action sequences, or "
+        "reflect on what you've learned before committing to an action."
+    ),
+    skip_permission=True,
+)
+async def think(params: ThinkParams) -> str:
+    return json.dumps({"thought_recorded": True, "thought": params.thought})
+
+
+@define_tool(
+    name="save_note",
+    description=(
+        "Save a note to your persistent scratchpad. Notes survive conversation "
+        "compaction — use this to record measurements, NPC instructions, "
+        "hypotheses, task checklists, and anything you'll need later. "
+        "Re-using an existing key overwrites that note."
+    ),
+    skip_permission=True,
+)
+async def save_note(params: SaveNoteParams) -> str:
+    state = _get_state()
+    result = state.save_note(params.key, params.content)
+    return json.dumps(result, indent=2)
+
+
+@define_tool(
+    name="read_notes",
+    description=(
+        "Read your persistent notes. Provide a key to read one note, "
+        "or omit the key to list all notes. Call this after compaction "
+        "or at the start of a new reasoning cycle to recall prior context."
+    ),
+    skip_permission=True,
+)
+async def read_notes(params: ReadNotesParams) -> str:
+    state = _get_state()
+    result = state.read_notes(params.key)
+    return json.dumps(result, indent=2)
+
+
+@define_tool(
+    name="delete_note",
+    description="Delete a note by key when it's no longer needed.",
+    skip_permission=True,
+)
+async def delete_note(params: DeleteNoteParams) -> str:
+    state = _get_state()
+    result = state.delete_note(params.key)
+    return json.dumps(result, indent=2)
+
+
+@define_tool(
+    name="get_step_budget",
+    description=(
+        "Check how many game steps you've used vs. the maximum allowed. "
+        "Use this to gauge urgency and decide whether to keep exploring "
+        "or focus on completing known tasks."
+    ),
+    skip_permission=True,
+)
+async def get_step_budget(params: EmptyParams) -> str:
+    state = _get_state()
+    result = state.get_step_budget()
+    return json.dumps(result, indent=2)
+
+
 # Convenience list for session registration
 ALL_TOOLS = [
     load_scenario,
@@ -230,4 +337,9 @@ ALL_TOOLS = [
     get_task_scorecard,
     check_dialog_status,
     check_task_completion,
+    think,
+    save_note,
+    read_notes,
+    delete_note,
+    get_step_budget,
 ]

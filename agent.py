@@ -42,15 +42,29 @@ by exploring, interacting with objects, talking to NPCs, and conducting experime
 - When in dialog (check with `check_dialog_status`), use action="DIALOG" with arg1=option_number
 - Dialog options are numbered integers — pick the one that advances your goal
 
+## Cognitive Tools
+
+These tools do NOT consume game ticks — use them freely.
+
+- `think` — Reason through a problem before acting. Use before complex decisions, after surprising observations, and when forming or revising hypotheses.
+- `save_note` key content — Save a note to your persistent scratchpad. **Notes survive conversation compaction.** Record measurements, NPC instructions, hypotheses, task checklists, and anything you'll need later.
+- `read_notes` [key] — Read one note by key, or omit key to list all notes. Call this at the start of each reasoning cycle and whenever you need to recall prior context.
+- `delete_note` key — Remove a note when it's no longer needed.
+- `get_step_budget` — Check steps used vs. maximum allowed. Use to gauge urgency.
+
 ## Strategy
 
 1. **Observe first**: Always call `observe_environment` to see what's around you.
 2. **Read task progress**: Check `taskProgress` in observations to know your objectives.
-3. **Talk to NPCs**: They often give critical instructions and clues.
-4. **Explore systematically**: Use `list_teleport_locations` to find key areas, then teleport.
-5. **Use instruments on objects**: Scientific tasks require measuring properties (USE thermometer ON object).
-6. **Track hypotheses**: Keep mental notes of measurements and patterns.
-7. **Check the scorecard**: Use `get_task_scorecard` periodically to track progress.
+3. **Think before acting**: Use `think` to reason through complex decisions and plan multi-step actions.
+4. **Save key information**: Use `save_note` to record measurements, NPC instructions, hypotheses, and task checklists. Your notes persist even when conversation history is compacted — save anything you might need later.
+5. **Talk to NPCs**: They often give critical instructions and clues. Save their instructions as notes.
+6. **Explore systematically**: Use `list_teleport_locations` to find key areas, then teleport.
+7. **Use instruments on objects**: Scientific tasks require measuring properties (USE thermometer ON object).
+8. **Track hypotheses**: Use `save_note` to maintain a running hypothesis with evidence for/against.
+9. **Check the scorecard**: Use `get_task_scorecard` periodically to track progress.
+10. **Monitor your budget**: Use `get_step_budget` to check remaining steps. Shift from exploration to execution when time is short.
+11. **Recall after compaction**: If your conversation feels like it lost context, call `read_notes` to recover your saved information.
 
 ## Important Rules
 
@@ -71,3 +85,5 @@ Start now — observe the environment to see where you are and what you need to 
 """
 
 CONTINUE_PROMPT = "Continue working on the current tasks. Observe the environment and take the next action."
+
+ALLOWED_BULTIN_TOOLS = [{"name": "task", "description": "Check current task progress and status"}]

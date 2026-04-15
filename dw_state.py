@@ -16,11 +16,15 @@ from discoveryworld.ScenarioMaker import SCENARIO_NAMES, SCENARIO_INFOS, SCENARI
 class DWState:
     """Thin wrapper around DiscoveryWorldAPI that tracks game state."""
 
-    def __init__(self, thread_id: int = 1):
+    NOTE_MAX_LENGTH: int = 2000  # max characters per note value
+
+    def __init__(self, thread_id: int = 1, max_steps: int = 100):
         self.api = DiscoveryWorldAPI(threadID=thread_id)
         self.step_count: int = 0
+        self.max_steps: int = max_steps
         self.last_action_result: dict | None = None
         self.scenario_loaded: bool = False
+        self.notes: dict[str, str] = {}
 
     # ------------------------------------------------------------------
     # Scenario lifecycle
@@ -43,6 +47,7 @@ class DWState:
             )
         self.scenario_loaded = True
         self.step_count = 0
+        self.notes = {}  # reset notes per scenario
 
         # Pull the initial observation to get the task description
         obs = self.api.getAgentObservation(agentIdx=0)
@@ -178,6 +183,43 @@ class DWState:
 
     def get_step_counter(self) -> int:
         return self.api.getStepCounter()
+
+    # ------------------------------------------------------------------
+    # Notes (persistent scratchpad that survives compaction)
+    # ------------------------------------------------------------------
+
+    def save_note(self, key: str, content: str) -> dict:
+        truncated = False
+        if len(content) > self.NOTE_MAX_LENGTH:
+            content = content[: self.NOTE_MAX_LENGTH]
+            truncated = True
+        self.notes[key] = content
+        return {
+            "saved": key,
+            "truncated": truncated,
+            "total_notes": len(self.notes),
+        }
+
+    def read_notes(self, key: str | None = None) -> dict:
+        if key is not None:
+            if key in self.notes:
+                return {"key": key, "content": self.notes[key]}
+            return {"error": f"Key '{key}' not found", "available_keys": list(self.notes.keys())}
+        return {"notes": dict(self.notes), "total_notes": len(self.notes)}
+
+    def delete_note(self, key: str) -> dict:
+        if key in self.notes:
+            del self.notes[key]
+            return {"deleted": key, "total_notes": len(self.notes)}
+        return {"error": f"Key '{key}' not found", "available_keys": list(self.notes.keys())}
+
+    def get_step_budget(self) -> dict:
+        return {
+            "steps_taken": self.step_count,
+            "max_steps": self.max_steps,
+            "remaining": self.max_steps - self.step_count,
+            "pct_used": round(self.step_count / self.max_steps * 100, 1) if self.max_steps > 0 else 0,
+        }
 
     # ------------------------------------------------------------------
     # Static helpers

@@ -9,7 +9,7 @@ import sys
 from copilot import CopilotClient
 from copilot.session import PermissionHandler
 
-from agent import SYSTEM_PROMPT, INITIAL_PROMPT_TEMPLATE, CONTINUE_PROMPT
+from agent import SYSTEM_PROMPT, INITIAL_PROMPT_TEMPLATE, CONTINUE_PROMPT, ALLOWED_BULTIN_TOOLS
 from dw_state import DWState
 from tools import ALL_TOOLS, set_state
 
@@ -38,13 +38,19 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--model",
         type=str,
-        default="gpt-5.4",
-        help="LLM model to use (default: gpt-5)",
+        default="claude-sonnet-4.6",
+        help="LLM model to use (default: claude-sonnet-4.6)",
     )
     p.add_argument(
         "--interactive",
         action="store_true",
         help="Interactive mode: you send messages, agent uses tools",
+    )
+    p.add_argument(
+        "--log-level",
+        type=str,
+        default="debug",
+        help="Log level for CopilotClient (default: debug)",
     )
     return p.parse_args()
 
@@ -154,12 +160,16 @@ async def main() -> None:
     args = parse_args()
 
     # Initialise Discovery World state
-    state = DWState(thread_id=1)
+    state = DWState(thread_id=1, max_steps=args.max_steps)
     set_state(state)
 
     print("[copilot-dw] Starting Copilot client...")
 
-    async with CopilotClient() as client:
+    full_tools = [*ALL_TOOLS, *ALLOWED_BULTIN_TOOLS] #we have to explicitly list the builtin tools we want to allow, otherwise the model will just ignore the blocklist 
+    # and use tools like "view" to see the game state directly and cheat instead of learning to use the in-game observation tools effectively. 
+    # we let the agent check its task progress without letting it see the full game state directly.
+
+    async with CopilotClient(log_level=args.log_level) as client:
         async with await client.create_session(
             model=args.model,
             on_permission_request=PermissionHandler.approve_all,
