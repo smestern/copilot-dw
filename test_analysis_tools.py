@@ -3,10 +3,25 @@
 import asyncio
 import json
 import math
+import sys
+from types import ModuleType
+from unittest.mock import MagicMock
+
 import pytest
 
-# We test the tool functions directly — they're async and return JSON strings.
-from tools import (
+# Mock the copilot SDK before importing tools — it may not be installed in test env
+_copilot_mock = ModuleType("copilot")
+_copilot_mock.define_tool = lambda **kwargs: (lambda fn: fn)  # no-op decorator
+_copilot_mock.session = MagicMock()
+sys.modules.setdefault("copilot", _copilot_mock)
+sys.modules.setdefault("copilot.session", _copilot_mock.session)
+
+# Also mock dw_state since it pulls in discoveryworld internals
+_dw_mock = ModuleType("dw_state")
+_dw_mock.DWState = MagicMock
+sys.modules.setdefault("dw_state", _dw_mock)
+
+from tools import (  # noqa: E402
     summary_stats,
     fit_regression,
     evaluate_formula,

@@ -685,6 +685,10 @@ ALL_TOOLS = [
     read_notes,
     delete_note,
     get_step_budget,
+
+]
+
+STATS_TOOLS = [
     summary_stats,
     fit_regression,
     evaluate_formula,

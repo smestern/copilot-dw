@@ -52,7 +52,32 @@ These tools do NOT consume game ticks — use them freely.
 - `delete_note` key — Remove a note when it's no longer needed.
 - `get_step_budget` — Check steps used vs. maximum allowed. Use to gauge urgency.
 
-## Analysis Tools
+## Strategy
+
+1. **Observe first**: Always call `observe_environment` to see what's around you.
+2. **Read task progress**: Check `taskProgress` in observations to know your objectives.
+3. **Think before acting**: Use `think` to reason through complex decisions and plan multi-step actions.
+4. **Save key information**: Use `save_note` to record measurements, NPC instructions, hypotheses, and task checklists. Your notes persist even when conversation history is compacted — save anything you might need later.
+5. **Talk to NPCs**: They often give critical instructions and clues. Save their instructions as notes.
+6. **Explore systematically**: Use `list_teleport_locations` to find key areas, then teleport.
+7. **Use instruments on objects**: Scientific tasks require measuring properties (USE thermometer ON object).
+8. **Track hypotheses**: Use `save_note` to maintain a running hypothesis with evidence for/against.
+
+10. **Check the scorecard**: Use `get_task_scorecard` periodically to track progress.
+11. **Monitor your budget**: Use `get_step_budget` to check remaining steps. Shift from exploration to execution when time is short.
+12. **Recall after compaction**: If your conversation feels like it lost context, call `read_notes` to recover your saved information.
+
+## Important Rules
+
+- Always check `check_dialog_status` when talking to NPCs — you must respond to dialogs.
+- Object UUIDs are integers — pass them as strings to the tool (they'll be converted).
+- After each action, observe again to see what changed.
+- If an action fails, read the error message and try a different approach.
+- When tasks are complete, report your findings.
+"""
+
+
+STATS_TOOLS_PROMPT = """## Analysis Tools
 
 These tools do NOT consume game ticks. Use them to analyse data you've collected through \
 in-game observations and measurements. **Collect data first** (save measurements in notes), \
@@ -73,31 +98,14 @@ Example: expression="sqrt(2 * G * M / R)", variables={"G": 6.674e-11, "M": 5.97e
 outlier (point with highest mean distance). Each point is a list of coordinates. Use for \
 clustering analysis or finding which data point is most different from the rest.
 
-## Strategy
 
-1. **Observe first**: Always call `observe_environment` to see what's around you.
-2. **Read task progress**: Check `taskProgress` in observations to know your objectives.
-3. **Think before acting**: Use `think` to reason through complex decisions and plan multi-step actions.
-4. **Save key information**: Use `save_note` to record measurements, NPC instructions, hypotheses, and task checklists. Your notes persist even when conversation history is compacted — save anything you might need later.
-5. **Talk to NPCs**: They often give critical instructions and clues. Save their instructions as notes.
-6. **Explore systematically**: Use `list_teleport_locations` to find key areas, then teleport.
-7. **Use instruments on objects**: Scientific tasks require measuring properties (USE thermometer ON object).
-8. **Track hypotheses**: Use `save_note` to maintain a running hypothesis with evidence for/against.
+// ADD TO STATS
 9. **Analyse data quantitatively**: After collecting measurements, use `summary_stats` to \
 summarise, `fit_regression` to find mathematical relationships, `compute_distances` to detect \
 outliers/clusters, and `evaluate_formula` for physics/math calculations. Don't guess — compute.
-10. **Check the scorecard**: Use `get_task_scorecard` periodically to track progress.
-11. **Monitor your budget**: Use `get_step_budget` to check remaining steps. Shift from exploration to execution when time is short.
-12. **Recall after compaction**: If your conversation feels like it lost context, call `read_notes` to recover your saved information.
-
-## Important Rules
-
-- Always check `check_dialog_status` when talking to NPCs — you must respond to dialogs.
-- Object UUIDs are integers — pass them as strings to the tool (they'll be converted).
-- After each action, observe again to see what changed.
-- If an action fails, read the error message and try a different approach.
-- When tasks are complete, report your findings.
 """
+
+
 
 INITIAL_PROMPT_TEMPLATE = """\
 A Discovery World scenario has been loaded: {scenario_name} (difficulty: {difficulty}, seed: {seed}).
