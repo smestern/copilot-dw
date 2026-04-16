@@ -13,7 +13,7 @@ from copilot.session import PermissionHandler
 from agent import SYSTEM_PROMPT, INITIAL_PROMPT_TEMPLATE, CONTINUE_PROMPT, ALLOWED_BULTIN_TOOLS
 from dw_state import DWState
 from event_printer import print_event
-from tools import ALL_TOOLS, set_state
+from tools import MAIN_TOOLS, set_state
 
 
 def parse_args() -> argparse.Namespace:
@@ -54,6 +54,15 @@ def parse_args() -> argparse.Namespace:
         default="debug",
         help="Log level for CopilotClient (default: debug)",
     )
+    p.add_argument(
+        "--toolset",
+        type=str,
+        default="main",
+        choices=["main", "all"],
+        help="Which toolset to use: main (game interaction tools only) or all (includes analysis tools) (default: main)",
+    )
+
+
     return p.parse_args()
 
 
@@ -156,7 +165,7 @@ async def main() -> None:
 
     print("[copilot-dw] Starting Copilot client...")
 
-    full_tools = [*ALL_TOOLS, *ALLOWED_BULTIN_TOOLS] #we have to explicitly list the builtin tools we want to allow, otherwise the model will just ignore the blocklist 
+    full_tools = [*MAIN_TOOLS, *ALLOWED_BULTIN_TOOLS] #we have to explicitly list the builtin tools we want to allow, otherwise the model will just ignore the blocklist 
     # and use tools like "view" to see the game state directly and cheat instead of learning to use the in-game observation tools effectively. 
     # we let the agent check its task progress without letting it see the full game state directly.
 

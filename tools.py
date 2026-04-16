@@ -670,7 +670,7 @@ async def compute_distances(params: ComputeDistancesParams) -> str:
 
 
 # Convenience list for session registration
-ALL_TOOLS = [
+MAIN_TOOLS = [
     load_scenario,
     observe_environment,
     get_visual_observation,
@@ -687,10 +687,12 @@ ALL_TOOLS = [
     get_step_budget,
 
 ]
-
+# Analysis tools are separate since they don't need game-state access or permissions
 STATS_TOOLS = [
     summary_stats,
     fit_regression,
     evaluate_formula,
     compute_distances,
 ]
+
+ALL_TOOLS = [*MAIN_TOOLS, *STATS_TOOLS] #and more if added in the future
