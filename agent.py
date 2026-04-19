@@ -118,4 +118,3 @@ Start now — observe the environment to see where you are and what you need to 
 
 CONTINUE_PROMPT = "Continue working on the current tasks. Observe the environment and take the next action."
 
-ALLOWED_BULTIN_TOOLS = [{"name": "task", "description": "Check current task progress and status"}]

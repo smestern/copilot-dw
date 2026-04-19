@@ -10,6 +10,7 @@ The quick answer is that I know the copilot-sdk well, and I have a copilot pro+ 
 Some notes I found while playing around with this: 
 - The model, if left with the base suite of GitHub tools (which include code editing and web-fetch), will often try to cheat by reading the Discovery World scenarios directly (either locally or on github). For example, at one point it tried to read the `proteomics` scenario's RNG code to determine where to find the animals. 
 - The lower level models get lost easily. Even with basic builtin memory tools (notepad etc.). They spend most of the time wandering randomly. The higher tier models (Opus+, and GPT5.4+ seem have an easier time running systematic searches)
+- If subagents are enabled, the model will use those to cheat.
 
 ### Setup
 

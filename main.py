@@ -5,15 +5,18 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json as _json
+import subprocess
 import sys
+from pathlib import Path
 
 from copilot import CopilotClient, SubprocessConfig
 from copilot.session import PermissionHandler
 
-from agent import SYSTEM_PROMPT, INITIAL_PROMPT_TEMPLATE, CONTINUE_PROMPT, ALLOWED_BULTIN_TOOLS
+from agent import SYSTEM_PROMPT, INITIAL_PROMPT_TEMPLATE, CONTINUE_PROMPT
+from benchmark_logger import BenchmarkLogger, generate_thread_id
 from dw_state import DWState
-from event_printer import print_event
-from tools import MAIN_TOOLS, set_state
+from event_printer import print_event, set_benchmark_logger
+from tools import MAIN_TOOLS, ALL_TOOLS, ALLOWED_BUILTIN_TOOLS, set_state
 
 
 def parse_args() -> argparse.Namespace:
@@ -61,6 +64,34 @@ def parse_args() -> argparse.Namespace:
         choices=["main", "all"],
         help="Which toolset to use: main (game interaction tools only) or all (includes analysis tools) (default: main)",
     )
+    p.add_argument(
+        "--output-dir",
+        type=str,
+        default=".",
+        help="Directory for benchmark output files (default: current dir)",
+    )
+    p.add_argument(
+        "--thread-id",
+        type=int,
+        default=None,
+        help="Explicit thread ID (default: auto-generated from scenario/difficulty/seed)",
+    )
+    p.add_argument(
+        "--noimages",
+        action="store_true",
+        help="Disable visual observations (sets images=False in output filenames)",
+    )
+    p.add_argument(
+        "--video",
+        action="store_true",
+        help="Render MP4 video from captured frames after the run",
+    )
+    p.add_argument(
+        "--video-fps",
+        type=float,
+        default=2.0,
+        help="Frames per second for video output (default: 2.0)",
+    )
 
 
     return p.parse_args()
@@ -73,6 +104,7 @@ async def run_autonomous(
     difficulty: str,
     seed: int,
     max_steps: int,
+    logger: BenchmarkLogger | None = None,
 ) -> None:
     """Autonomous loop: send initial prompt, wait for idle, check completion, repeat."""
 
@@ -80,6 +112,16 @@ async def run_autonomous(
     print(f"\n[copilot-dw] Loading scenario: {scenario} ({difficulty}, seed={seed})")
     load_msg = state.load_scenario(scenario, difficulty, seed)
     print(f"[copilot-dw] {load_msg}\n")
+
+    # Log initial state (step 0)
+    if logger is not None:
+        scorecard = state.get_scorecard_full()
+        obs = state.get_observation()
+        logger.log_step(
+            step_idx=0,
+            observation=obs,
+            oracle_scorecard=scorecard,
+        )
 
     # Send the initial prompt
     initial_prompt = INITIAL_PROMPT_TEMPLATE.format(
@@ -120,10 +162,25 @@ async def run_autonomous(
         await idle_event.wait()
         turns += 1
 
+        # Log this turn
+        if logger is not None:
+            scorecard = state.get_scorecard_full()
+            obs = state.get_observation()
+            logger.log_step(
+                step_idx=state.step_count,
+                observation=obs,
+                action=state.last_action_result,
+                oracle_scorecard=scorecard,
+            )
+
     # Final scorecard (full oracle version — printed locally, never sent to agent)
     if state.scenario_loaded:
         print("\n[copilot-dw] Final scorecard:")
         print(_json.dumps(state.get_scorecard_full(), indent=2))
+
+    # Save benchmark logs
+    if logger is not None:
+        logger.save()
 
 
 async def run_interactive(session) -> None:
@@ -159,13 +216,31 @@ async def run_interactive(session) -> None:
 async def main() -> None:
     args = parse_args()
 
+    # Resolve thread ID
+    thread_id = args.thread_id
+    if thread_id is None:
+        thread_id = generate_thread_id(args.scenario, args.difficulty, args.seed)
+
     # Initialise Discovery World state
-    state = DWState(thread_id=1, max_steps=args.max_steps)
+    state = DWState(thread_id=thread_id, max_steps=args.max_steps)
     set_state(state)
+
+    # Set up benchmark logger
+    images_flag = not args.noimages
+    logger = BenchmarkLogger(
+        scenario_name=args.scenario,
+        difficulty=args.difficulty,
+        seed=args.seed,
+        model=args.model,
+        thread_id=thread_id,
+        images=images_flag,
+        output_dir=args.output_dir,
+    )
+    set_benchmark_logger(logger)
 
     print("[copilot-dw] Starting Copilot client...")
 
-    full_tools = [*MAIN_TOOLS, *ALLOWED_BULTIN_TOOLS] #we have to explicitly list the builtin tools we want to allow, otherwise the model will just ignore the blocklist 
+    STR_TOOLS = [*MAIN_TOOLS, *ALLOWED_BUILTIN_TOOLS] #we have to explicitly list the builtin tools we want to allow, otherwise the model will just ignore the blocklist 
     # and use tools like "view" to see the game state directly and cheat instead of learning to use the in-game observation tools effectively. 
     # we let the agent check its task progress without letting it see the full game state directly.
 
@@ -175,8 +250,8 @@ async def main() -> None:
         async with await client.create_session(
             model=args.model,
             on_permission_request=PermissionHandler.approve_all,
-            tools=ALL_TOOLS,
-            available_tools=[tool.name for tool in ALL_TOOLS], #see note below about why we are doing this, turns out the model even cheats around a blocklist
+            tools=MAIN_TOOLS, #here we don't need to reexpose the the builtin tools like "task" because those are always available, we just need to make sure not to block them. The agent can use the "task" tool to check its progress on the tasks, which is important for learning when to explore vs when to execute.
+            available_tools=[tool.name for tool in STR_TOOLS], #see note below about why we are doing this, turns out the model even cheats around a blocklist
             streaming=True,
             system_message={"content": SYSTEM_PROMPT},
             infinite_sessions={
@@ -203,7 +278,51 @@ async def main() -> None:
                     difficulty=args.difficulty,
                     seed=args.seed,
                     max_steps=args.max_steps,
+                    logger=logger,
                 )
+
+    # Post-run: render video from captured frames
+    if args.video and not args.interactive:
+        _render_video(thread_id, logger, fps=args.video_fps)
+
+
+def _render_video(
+    thread_id: int, logger: BenchmarkLogger, fps: float = 2.0
+) -> None:
+    """Compile captured frames into an MP4 video using render_vido.py."""
+    frames_dir = Path(f"video/frames-thread{thread_id}")
+    if not frames_dir.exists():
+        print(f"[copilot-dw] No frames directory found at {frames_dir}; skipping video.")
+        return
+
+    output_path = Path(logger.output_dir) / logger.video_filename
+    print(f"[copilot-dw] Rendering video: {frames_dir} → {output_path} ({fps} fps)")
+
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "render_vido.py",
+                "--input-dir",
+                str(frames_dir),
+                "--output",
+                str(output_path),
+                "--fps",
+                str(fps),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        print(f"[copilot-dw] Video created: {output_path}")
+        if result.stdout.strip():
+            print(result.stdout.strip())
+    except subprocess.CalledProcessError as e:
+        print(f"[copilot-dw] Video rendering failed (exit code {e.returncode})")
+        if e.stderr:
+            print(e.stderr[:500])
+    except FileNotFoundError:
+        print("[copilot-dw] ffmpeg not found — skipping video rendering.")
 
 
 def cli_main():

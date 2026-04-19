@@ -695,4 +695,15 @@ STATS_TOOLS = [
     compute_distances,
 ]
 
+def builtin_tool(tool_dict: dict) -> object:
+    """Helper to convert a simple dict description into a tool-like object for the model's available_tools list."""
+    class DummyTool:
+        def __init__(self):
+            self.name = tool_dict["name"]
+            self.description = tool_dict.get("description", "")
+    return DummyTool()
+
+ALLOWED_BUILTIN_TOOLS = []
+
+
 ALL_TOOLS = [*MAIN_TOOLS, *STATS_TOOLS] #and more if added in the future

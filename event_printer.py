@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from benchmark_logger import BenchmarkLogger
+
 # ── ANSI colour constants ─────────────────────────────────────────────
 CYAN = "\033[36m"
 GREEN = "\033[32m"
@@ -11,6 +16,16 @@ BOLD = "\033[1m"
 RESET = "\033[0m"
 
 _turn_counter = 0
+
+# Optional benchmark logger — set via set_benchmark_logger() to
+# automatically accumulate token usage from assistant.usage events.
+_benchmark_logger: BenchmarkLogger | None = None
+
+
+def set_benchmark_logger(logger: BenchmarkLogger | None) -> None:
+    """Attach a BenchmarkLogger to receive token counts from usage events."""
+    global _benchmark_logger
+    _benchmark_logger = logger
 
 
 def _truncate(text: str, max_len: int = 500) -> str:
@@ -121,6 +136,13 @@ def print_event(event) -> None:
             parts.append(f"cache_read={int(cache_read)}")
         if parts:
             print(f"  {DIM}[usage] {', '.join(parts)}{RESET}")
+
+        # Feed token counts to the benchmark logger if attached
+        if _benchmark_logger is not None:
+            _benchmark_logger.log_usage(
+                tokens_sent=int(inp) if inp is not None else 0,
+                tokens_received=int(out) if out is not None else 0,
+            )
 
     # ── Session lifecycle ──
     elif t == "session.compaction_start":
