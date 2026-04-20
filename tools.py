@@ -703,7 +703,7 @@ def builtin_tool(tool_dict: dict) -> object:
             self.description = tool_dict.get("description", "")
     return DummyTool()
 
-ALLOWED_BUILTIN_TOOLS = []
+ALLOWED_BUILTIN_TOOLS = [] #put any built-in tools here that you want the agent to be able to call directly 
 
 
 ALL_TOOLS = [*MAIN_TOOLS, *STATS_TOOLS] #and more if added in the future

@@ -251,7 +251,7 @@ async def main() -> None:
             model=args.model,
             on_permission_request=PermissionHandler.approve_all,
             tools=MAIN_TOOLS, #here we don't need to reexpose the the builtin tools like "task" because those are always available, we just need to make sure not to block them. The agent can use the "task" tool to check its progress on the tasks, which is important for learning when to explore vs when to execute.
-            available_tools=[tool.name for tool in STR_TOOLS], #see note below about why we are doing this, turns out the model even cheats around a blocklist
+            available_tools=[tool.name for tool in MAIN_TOOLS], #see note below about why we are doing this, turns out the model even cheats around a blocklist
             streaming=True,
             system_message={"content": SYSTEM_PROMPT},
             infinite_sessions={
